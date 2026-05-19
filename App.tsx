@@ -2,124 +2,67 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, ActivityIndicator, StyleSheet, Linking } from 'react-native';
 import * as LinkingModule from 'expo-linking';
 
-interface ConnectionUrls {
-  token: string;
-  local: string;
-  remote: string;
-}
-
 export default function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [status, setStatus] = useState('Baglanti kontrol ediliyor...');
 
   useEffect(() => {
-    handleConnection();
+    handleDeepLink();
   }, []);
 
-  const parseUrl = (url: string): ConnectionUrls | null => {
+  const parseUrl = (url: string): { token: string; remote: string } | null => {
     try {
       const parsed = LinkingModule.parse(url);
       const params = parsed.queryParams || {};
       
-      if (!params.token) return null;
+      if (!params.token || !params.remote) return null;
       
       return {
         token: params.token as string,
-        local: (params.local as string) || '',
-        remote: (params.remote as string) || '',
+        remote: decodeURIComponent(params.remote as string),
       };
     } catch {
       return null;
     }
   };
 
-  const checkUrl = async (url: string, timeout: number = 3000): Promise<boolean> => {
-    if (!url) return false;
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), timeout);
-      
-      const response = await fetch(`${url}/api/health`, {
-        method: 'GET',
-        signal: controller.signal,
-      });
-      
-      clearTimeout(timeoutId);
-      return response.ok;
-    } catch {
-      return false;
-    }
-  };
-
-  const redirect = async (baseUrl: string, token: string) => {
-    const target = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+  const redirect = async (remoteUrl: string, token: string) => {
+    const target = remoteUrl.endsWith('/') ? remoteUrl : `${remoteUrl}/`;
     const redirectUrl = `${target}mobile/pair?token=${encodeURIComponent(token)}`;
     await Linking.openURL(redirectUrl);
   };
 
-  const handleConnection = async () => {
+  const handleDeepLink = async () => {
     try {
       const url = await LinkingModule.getInitialURL();
       
-      let urls: ConnectionUrls | null = null;
-      
-      if (url) {
-        urls = parseUrl(url);
-      }
-      
-      if (!urls) {
-        const parsed = LinkingModule.parse(url || '');
-        urls = {
-          token: (parsed.queryParams?.token as string) || '',
-          local: decodeURIComponent((parsed.queryParams?.local as string) || ''),
-          remote: decodeURIComponent((parsed.queryParams?.remote as string) || ''),
-        };
-      }
-
-      if (!urls.token) {
-        setError('Token bulunamadi. Lutfen QR kodu tekrar tarayin.');
+      if (!url) {
+        setError('URL bulunamadi');
         setLoading(false);
         return;
       }
 
-      setStatus('Local ag kontrol ediliyor...');
+      const data = parseUrl(url);
       
-      if (urls.local) {
-        const localOk = await checkUrl(urls.local, 2000);
-        if (localOk) {
-          setStatus('Local baglanti basarili! Yonlendiriliyor...');
-          await redirect(urls.local, urls.token);
-          setLoading(false);
-          return;
-        }
+      if (!data?.token || !data?.remote) {
+        setError('Token veya remote URL bulunamadi');
+        setLoading(false);
+        return;
       }
 
-      setStatus('Remote baglanti kontrol ediliyor...');
-      
-      if (urls.remote) {
-        const remoteOk = await checkUrl(urls.remote, 5000);
-        if (remoteOk) {
-          setStatus('Remote baglanti basarili! Yonlendiriliyor...');
-          await redirect(urls.remote, urls.token);
-          setLoading(false);
-          return;
-        }
-      }
-
-      setError('Baglanti kurulamadi. PC\'nin internete erisimini kontrol edin.');
+      await redirect(data.remote, data.token);
+      setLoading(false);
     } catch (err) {
-      setError('Bilinmeyen hata olustu.');
+      setError('Baglanti hatasi: ' + (err instanceof Error ? err.message : 'Bilinmeyen hata'));
+      setLoading(false);
     }
-    
-    setLoading(false);
   };
 
   if (loading) {
     return (
       <View style={styles.container}>
         <ActivityIndicator size="large" color="#c8aa6e" />
-        <Text style={styles.status}>{status}</Text>
+        <Text style={styles.status}>Baglanti kuruluyor...</Text>
       </View>
     );
   }
@@ -127,7 +70,7 @@ export default function App() {
   if (error) {
     return (
       <View style={styles.container}>
-        <Text style={styles.errorTitle}>Baglanti Hatasi</Text>
+        <Text style={styles.errorTitle}>Hata</Text>
         <Text style={styles.errorText}>{error}</Text>
       </View>
     );
